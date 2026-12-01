@@ -3,6 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Browser-based Real-Time Audio Frequency Response Analyzer (RTA) with FFT spectrum, built-in signal generator, microphone .cal calibration, target curves, and PNG/CSV export.">
+    <meta name="theme-color" content="#0b0d11">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%2300e676'/%3E%3Cstop offset='100%25' stop-color='%233b82f6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='url(%23g)'/%3E%3Ctext x='32' y='41' text-anchor='middle' font-family='Segoe UI,Arial,sans-serif' font-weight='800' font-size='24' fill='%230b0d11'%3ERTA%3C/text%3E%3C/svg%3E">
     <title>RTA Pro — Аналізатор АЧХ</title>
     <style>
         :root {
@@ -43,6 +46,7 @@
             display: flex;
             flex-direction: column;
             height: 100vh;
+            height: 100dvh;
             width: 100vw;
         }
 
@@ -231,6 +235,7 @@
             height: 100%;
             display: block;
             cursor: crosshair;
+            touch-action: none;
         }
 
         /* Floating HUD Overlay */
@@ -696,8 +701,8 @@
                 </select>
                 <button id="genToggleBtn" data-i18n="btnGenStart">▶ Старт</button>
                 <div class="field" id="genFreqField" style="display:none;">
-                    <input type="range" id="genFreqRange" min="20" max="10000" step="1" value="1000" style="width:85px;">
-                    <span class="val" id="genFreqVal" style="min-width:46px;">1000 Hz</span>
+                    <input type="range" id="genFreqRange" min="0" max="1000" step="1" value="566" style="width:95px;">
+                    <span class="val" id="genFreqVal" style="min-width:54px;">1000 Hz</span>
                 </div>
                 <div class="field" id="genSweepField" style="display:none;">
                     <select id="sweepDurSelect">
@@ -807,6 +812,7 @@
             grpSnaps: 'Знімки',
             snapEmpty: 'Натисніть «📌 Знімок» або S (клік по назві — перейменувати)',
             snapPrefix: 'Знімок',
+            snapClearAll: 'Очистити',
             renamePrompt: 'Нова назва знімка:',
             tooltipCursor: 'Курсор:',
             targetDragHint: 'тягніть вгору/вниз',
@@ -884,6 +890,7 @@
             grpSnaps: 'Snapshots',
             snapEmpty: 'Press "📌 Snapshot" or S (click name to rename)',
             snapPrefix: 'Snap',
+            snapClearAll: 'Clear all',
             renamePrompt: 'New snapshot name:',
             tooltipCursor: 'Cursor:',
             targetDragHint: 'drag up/down',
@@ -1008,7 +1015,7 @@
     let canvasW = 900, canvasH = 450, dpr = 1;
 
     const DEFAULT_SETTINGS = {
-        lang: 'uk',
+        lang: (navigator.language || '').toLowerCase().startsWith('uk') ? 'uk' : 'en',
         fftSize: 8192,
         octSmooth: 12,
         timeSmooth: 0.65,
@@ -1088,6 +1095,11 @@
     function formatFreq(f) {
         if (f >= 1000) return (f / 1000).toFixed(f >= 10000 ? 1 : 2) + ' kHz';
         return Math.round(f) + ' Hz';
+    }
+
+    // Logarithmic mapping for Sine generator slider (0..1000 -> 20..20000 Hz)
+    function sliderToSineFreq(v) {
+        return Math.round(20 * Math.pow(1000, Number(v) / 1000));
     }
 
     function rebuildGridFreqs() {
@@ -1360,6 +1372,19 @@
         }
     }
 
+    function recomputeDisplayCurves() {
+        if (!rawFreqData || !audioCtx) return;
+        const sr = audioCtx.sampleRate;
+        const binCount = rawFreqData.length;
+        if (avgCount > 0) {
+            const invCount = 1 / avgCount;
+            for (let i = 0; i < binCount; i++) avgScratchData[i] = avgSumData[i] * invCount;
+        }
+        if (curveVis.live) computeSmoothedCurve(rawFreqData, dispLive, sr, settings.octSmooth, settings.pinkTilt);
+        if (curveVis.peak) computeSmoothedCurve(peakData, dispPeak, sr, settings.octSmooth, settings.pinkTilt);
+        if (curveVis.avg && avgCount > 0) computeSmoothedCurve(avgScratchData, dispAvg, sr, settings.octSmooth, settings.pinkTilt);
+    }
+
     // ================= MAIN LOOP =================
     function loop() {
         if (!isRunning) return;
@@ -1410,12 +1435,7 @@
                 domFreqText.textContent = '—';
             }
 
-            const invCount = 1 / avgCount;
-            for (let i = 0; i < binCount; i++) avgScratchData[i] = avgSumData[i] * invCount;
-
-            if (curveVis.live) computeSmoothedCurve(rawFreqData, dispLive, sr, settings.octSmooth, settings.pinkTilt);
-            if (curveVis.peak) computeSmoothedCurve(peakData, dispPeak, sr, settings.octSmooth, settings.pinkTilt);
-            if (curveVis.avg) computeSmoothedCurve(avgScratchData, dispAvg, sr, settings.octSmooth, settings.pinkTilt);
+            recomputeDisplayCurves();
         }
 
         renderFrame();
@@ -1514,7 +1534,7 @@
         }
 
         snapshots.forEach(snap => {
-            if (snap.visible) drawCurve(snap.data, snap.color, 1.8, false, [5, 4]);
+            if (snap.visible) drawCurve(snap.data, snap.color, 1.8, false, [5, 4], snap.freqs || gridFreqs);
         });
 
         if (curveVis.avg && avgCount > 0) drawCurve(dispAvg, 'rgba(0, 212, 255, 0.9)', 2, false);
@@ -1601,14 +1621,22 @@
         });
     }
 
-    function drawCurve(dataArr, strokeColor, lineWidth, fillUnder, dash = null) {
+    function drawCurve(dataArr, strokeColor, lineWidth, fillUnder, dash = null, freqsArr = gridFreqs) {
         const plotH = canvasH - PAD.top - PAD.bottom;
+        const len = dataArr.length;
         ctx.beginPath();
-        for (let i = 0; i < GRID_POINTS; i++) {
-            const x = getX(gridFreqs[i]);
+        let started = false;
+        let firstX = PAD.left, lastX = PAD.left;
+        for (let i = 0; i < len; i++) {
+            const f = freqsArr[i];
+            if (f < settings.minFreq * 0.9 || f > settings.maxFreq * 1.1) continue;
+            const x = getX(f);
             const y = getY(dataArr[i]);
-            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            if (!started) { ctx.moveTo(x, y); firstX = x; started = true; }
+            else ctx.lineTo(x, y);
+            lastX = x;
         }
+        if (!started) return;
         ctx.strokeStyle = strokeColor;
         ctx.lineWidth = lineWidth;
         if (dash) ctx.setLineDash(dash);
@@ -1616,8 +1644,8 @@
         if (dash) ctx.setLineDash([]);
 
         if (fillUnder) {
-            ctx.lineTo(getX(gridFreqs[GRID_POINTS - 1]), PAD.top + plotH);
-            ctx.lineTo(getX(gridFreqs[0]), PAD.top + plotH);
+            ctx.lineTo(lastX, PAD.top + plotH);
+            ctx.lineTo(firstX, PAD.top + plotH);
             ctx.closePath();
             const grad = ctx.createLinearGradient(0, PAD.top, 0, PAD.top + plotH);
             grad.addColorStop(0, 'rgba(0, 230, 118, 0.22)');
@@ -1677,32 +1705,47 @@
         cursorTooltip.style.top = ty + 'px';
     }
 
-    // ================= MOUSE & ZOOM INTERACTION =================
-    canvas.addEventListener('mousemove', e => {
+    // ================= POINTER & ZOOM INTERACTION =================
+    canvas.addEventListener('pointermove', e => {
         const rect = canvas.getBoundingClientRect();
         mouse.x = e.clientX - rect.left;
         mouse.y = e.clientY - rect.top;
         mouse.inside = true;
 
         if (draggingTarget && settings.targetCurve !== 'none') {
-            settings.targetOffsetDb = Math.max(settings.minDb, Math.min(settings.maxDb, getDbFromY(mouse.y)));
+            const delta = getTargetDbAt(getFreqFromX(mouse.x)) - settings.targetOffsetDb;
+            settings.targetOffsetDb = Math.max(settings.minDb, Math.min(settings.maxDb, getDbFromY(mouse.y) - delta));
             saveSettings();
         }
         if (!isRunning || isPaused) renderFrame();
     });
 
-    canvas.addEventListener('mousedown', e => {
-        if (settings.targetCurve === 'none') return;
+    canvas.addEventListener('pointerdown', e => {
         const rect = canvas.getBoundingClientRect();
-        const mx = e.clientX - rect.left;
-        const my = e.clientY - rect.top;
-        const targetY = getY(getTargetDbAt(getFreqFromX(mx)));
-        if (Math.abs(my - targetY) < 16) draggingTarget = true;
+        mouse.x = e.clientX - rect.left;
+        mouse.y = e.clientY - rect.top;
+        mouse.inside = true;
+        if (settings.targetCurve !== 'none') {
+            const targetY = getY(getTargetDbAt(getFreqFromX(mouse.x)));
+            if (Math.abs(mouse.y - targetY) < 20) {
+                draggingTarget = true;
+                if (canvas.setPointerCapture) canvas.setPointerCapture(e.pointerId);
+            }
+        }
+        if (!isRunning || isPaused) renderFrame();
     });
 
-    window.addEventListener('mouseup', () => { draggingTarget = false; });
+    window.addEventListener('pointerup', () => { draggingTarget = false; });
 
-    canvas.addEventListener('mouseleave', () => {
+    canvas.addEventListener('pointerleave', () => {
+        if (draggingTarget) return;
+        mouse.inside = false;
+        cursorTooltip.style.display = 'none';
+        if (!isRunning || isPaused) renderFrame();
+    });
+
+    canvas.addEventListener('pointercancel', () => {
+        draggingTarget = false;
         mouse.inside = false;
         cursorTooltip.style.display = 'none';
         if (!isRunning || isPaused) renderFrame();
@@ -1732,6 +1775,7 @@
         maxDbRange.value = -10; maxDbVal.textContent = -10;
         freqPresetSelect.value = '20-20000';
         rebuildGridFreqs();
+        recomputeDisplayCurves();
         saveSettings();
         if (!isRunning || isPaused) renderFrame();
     });
@@ -1763,6 +1807,7 @@
             calData = parsed;
             calName = file.name;
             rebuildCalGrid();
+            recomputeDisplayCurves();
             renderCalBadge();
             if (!isRunning || isPaused) renderFrame();
         };
@@ -1771,14 +1816,25 @@
     });
 
     function renderCalBadge() {
-        if (!calData) { calBadgeArea.innerHTML = ''; return; }
-        calBadgeArea.innerHTML = `<span class="cal-badge"><span>${calName}</span><button class="snap-del" id="clearCalBtn" title="Remove">×</button></span>`;
-        document.getElementById('clearCalBtn').addEventListener('click', () => {
+        calBadgeArea.innerHTML = '';
+        if (!calData) return;
+        const badge = document.createElement('span');
+        badge.className = 'cal-badge';
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = calName;
+        const delBtn = document.createElement('button');
+        delBtn.className = 'snap-del';
+        delBtn.title = 'Remove';
+        delBtn.textContent = '×';
+        delBtn.addEventListener('click', () => {
             calData = null; calName = '';
             rebuildCalGrid();
+            recomputeDisplayCurves();
             renderCalBadge();
             if (!isRunning || isPaused) renderFrame();
         });
+        badge.append(nameSpan, delBtn);
+        calBadgeArea.appendChild(badge);
     }
 
     // ================= SNAPSHOTS =================
@@ -1792,6 +1848,7 @@
             label: `${t('snapPrefix')} #${snapshots.length + 1} (${timeStr})`,
             color,
             visible: true,
+            freqs: new Float32Array(gridFreqs),
             data: new Float32Array(sourceCurve)
         });
         renderSnapshotsUI();
@@ -1799,38 +1856,65 @@
     }
 
     function renderSnapshotsUI() {
+        snapshotsList.innerHTML = '';
         if (snapshots.length === 0) {
-            snapshotsList.innerHTML = `<span style="font-size:11.5px; color:var(--text-muted);">${t('snapEmpty')}</span>`;
+            const empty = document.createElement('span');
+            empty.style.cssText = 'font-size:11.5px; color:var(--text-muted);';
+            empty.textContent = t('snapEmpty');
+            snapshotsList.appendChild(empty);
             return;
         }
-        snapshotsList.innerHTML = '';
         snapshots.forEach(s => {
             const chip = document.createElement('div');
             chip.className = 'snap-chip';
-            chip.innerHTML = `
-                <input type="checkbox" ${s.visible ? 'checked' : ''}>
-                <span class="dot" style="background:${s.color}"></span>
-                <span class="snap-name">${s.label}</span>
-                <button class="snap-del">×</button>
-            `;
-            chip.querySelector('input').addEventListener('change', ev => {
+
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = s.visible;
+            cb.addEventListener('change', ev => {
                 s.visible = ev.target.checked;
                 if (!isRunning || isPaused) renderFrame();
             });
-            chip.querySelector('.snap-name').addEventListener('click', () => {
+
+            const dot = document.createElement('span');
+            dot.className = 'dot';
+            dot.style.background = s.color;
+
+            const nameEl = document.createElement('span');
+            nameEl.className = 'snap-name';
+            nameEl.textContent = s.label;
+            nameEl.addEventListener('click', () => {
                 const next = prompt(t('renamePrompt'), s.label);
                 if (next && next.trim()) {
                     s.label = next.trim();
                     renderSnapshotsUI();
                 }
             });
-            chip.querySelector('.snap-del').addEventListener('click', () => {
+
+            const del = document.createElement('button');
+            del.className = 'snap-del';
+            del.textContent = '×';
+            del.addEventListener('click', () => {
                 snapshots = snapshots.filter(item => item.id !== s.id);
                 renderSnapshotsUI();
                 if (!isRunning || isPaused) renderFrame();
             });
+
+            chip.append(cb, dot, nameEl, del);
             snapshotsList.appendChild(chip);
         });
+
+        if (snapshots.length > 1) {
+            const clearAll = document.createElement('button');
+            clearAll.style.cssText = 'padding: 3px 7px; font-size: 11px;';
+            clearAll.textContent = t('snapClearAll');
+            clearAll.addEventListener('click', () => {
+                snapshots = [];
+                renderSnapshotsUI();
+                if (!isRunning || isPaused) renderFrame();
+            });
+            snapshotsList.appendChild(clearAll);
+        }
     }
 
     // ================= SIGNAL GENERATOR =================
@@ -1886,7 +1970,7 @@
         } else if (type === 'sine') {
             src = genCtx.createOscillator();
             src.type = 'sine';
-            src.frequency.value = Number(genFreqRange.value);
+            src.frequency.value = sliderToSineFreq(genFreqRange.value);
             src.connect(gain);
             src.start();
         } else if (type === 'sweep') {
@@ -1922,14 +2006,20 @@
         for (let i = 0; i < GRID_POINTS; i++) {
             csv += `${gridFreqs[i].toFixed(2)},${dispLive[i].toFixed(2)},${dispPeak[i].toFixed(2)},${dispAvg[i].toFixed(2)}\n`;
         }
+        const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
         const link = document.createElement('a');
         link.download = `RTA-ACHX-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`;
-        link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+        link.href = url;
         link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
 
     // ================= EVENT LISTENERS =================
     startBtn.addEventListener('click', startMic);
+
+    micSelect.addEventListener('change', () => {
+        if (isRunning) { stopMic(); startMic(); }
+    });
 
     pauseBtn.addEventListener('click', () => {
         if (!isRunning) return;
@@ -1985,6 +2075,7 @@
             const key = el.dataset.curve;
             curveVis[key] = !curveVis[key];
             el.classList.toggle('muted', !curveVis[key]);
+            if (isPaused) recomputeDisplayCurves();
             if (!isRunning || isPaused) renderFrame();
         });
     });
@@ -1999,7 +2090,11 @@
         }
     });
 
-    octSmoothSelect.addEventListener('change', () => { settings.octSmooth = Number(octSmoothSelect.value); saveSettings(); });
+    octSmoothSelect.addEventListener('change', () => {
+        settings.octSmooth = Number(octSmoothSelect.value);
+        saveSettings();
+        if (isPaused) { recomputeDisplayCurves(); renderFrame(); }
+    });
 
     timeSmoothRange.addEventListener('input', () => {
         settings.timeSmooth = Number(timeSmoothRange.value);
@@ -2008,7 +2103,11 @@
         saveSettings();
     });
 
-    pinkTiltCheck.addEventListener('change', () => { settings.pinkTilt = pinkTiltCheck.checked; saveSettings(); });
+    pinkTiltCheck.addEventListener('change', () => {
+        settings.pinkTilt = pinkTiltCheck.checked;
+        saveSettings();
+        if (isPaused) { recomputeDisplayCurves(); renderFrame(); }
+    });
     viewModeSelect.addEventListener('change', () => { settings.viewMode = viewModeSelect.value; saveSettings(); if (!isRunning || isPaused) renderFrame(); });
     peakModeSelect.addEventListener('change', () => { settings.peakMode = peakModeSelect.value; saveSettings(); });
     targetCurveSelect.addEventListener('change', () => { settings.targetCurve = targetCurveSelect.value; saveSettings(); if (!isRunning || isPaused) renderFrame(); });
@@ -2019,6 +2118,7 @@
         const [mn, mx] = freqPresetSelect.value.split('-').map(Number);
         settings.minFreq = mn; settings.maxFreq = mx;
         rebuildGridFreqs();
+        recomputeDisplayCurves();
         saveSettings();
         if (!isRunning || isPaused) renderFrame();
     });
@@ -2045,8 +2145,8 @@
     genToggleBtn.addEventListener('click', startGenerator);
 
     genFreqRange.addEventListener('input', () => {
-        const f = Number(genFreqRange.value);
-        genFreqVal.textContent = f + ' Hz';
+        const f = sliderToSineFreq(genFreqRange.value);
+        genFreqVal.textContent = formatFreq(f);
         if (genRunning && genNodes && genNodes.type === 'sine') {
             genNodes.src.frequency.setTargetAtTime(f, genCtx.currentTime, 0.02);
         }
